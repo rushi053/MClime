@@ -1,61 +1,44 @@
-//
-//  ContentView.swift
-//  Mclime
-//
-//  Created by Rushiraj Jadeja on 4/15/26.
-//
-
 import SwiftUI
-import SwiftData
+
+// MARK: - ContentView
+// Root view. Hosts the custom tab bar and manages which screen is shown.
 
 struct ContentView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Query private var items: [Item]
+    @EnvironmentObject private var appState: AppState
 
     var body: some View {
-        NavigationSplitView {
-            List {
-                ForEach(items) { item in
-                    NavigationLink {
-                        Text("Item at \(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))")
-                    } label: {
-                        Text(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))
-                    }
-                }
-                .onDelete(perform: deleteItems)
-            }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    EditButton()
-                }
-                ToolbarItem {
-                    Button(action: addItem) {
-                        Label("Add Item", systemImage: "plus")
-                    }
+        ZStack(alignment: .bottom) {
+            Color.mcBackground.ignoresSafeArea()
+
+            // Screen content — each view manages its own NavigationStack
+            Group {
+                switch appState.selectedTab {
+                case .search:
+                    SearchView()
+                        .transition(.opacity)
+                case .drive:
+                    DriveView()
+                        .transition(.opacity)
+                case .settings:
+                    SettingsView()
+                        .transition(.opacity)
                 }
             }
-        } detail: {
-            Text("Select an item")
+            .animation(.easeInOut(duration: 0.15), value: appState.selectedTab)
+
+            // Floating custom tab bar
+            CustomTabBar(selectedTab: $appState.selectedTab)
+                .padding(.bottom, bottomPadding)
         }
+        .ignoresSafeArea(.keyboard)
+        .preferredColorScheme(appState.forceDarkMode ? .dark : nil)
     }
 
-    private func addItem() {
-        withAnimation {
-            let newItem = Item(timestamp: Date())
-            modelContext.insert(newItem)
-        }
-    }
-
-    private func deleteItems(offsets: IndexSet) {
-        withAnimation {
-            for index in offsets {
-                modelContext.delete(items[index])
-            }
-        }
-    }
+    // Extra bottom padding on devices without a home indicator (older iPhones without notch)
+    private var bottomPadding: CGFloat { Spacing.sm }
 }
 
 #Preview {
     ContentView()
-        .modelContainer(for: Item.self, inMemory: true)
+        .environmentObject(AppState())
 }
