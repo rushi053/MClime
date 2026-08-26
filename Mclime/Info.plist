@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>M'Clime</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>M'Clime uses the camera to capture photos and documents that you upload to your library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>M'Clime accesses your photo library so you can attach images and documents to your account.</string>
+	<!-- Encryption compliance: the app only uses standard HTTPS/TLS, which
+	     is exempt under U.S. export rules. Declaring this here lets App Store
+	     Connect skip the per-build encryption questionnaire. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- Backend base URL — driven by a build-config variable so Debug/Release
+	     can point at staging vs production without touching this file. -->
+	<key>MCLIMEBaseURL</key>
+	<string>$(MCLIME_BASE_URL)</string>
+	<!-- Two custom URL schemes, registered side-by-side:
+	       • `mclime`         — generic deep links from emails:
+	            mclime://reset?token=…           (reset password)
+	            mclime://verify?token=…          (verify email)
+	       • `com.mclime.app` — bundle-id-namespaced scheme used by the
+	            Google OAuth backend relay. We register it eagerly so we
+	            catch the callback whatever the backend ends up using
+	            (`com.mclime.app://oauth/callback#…` is our best guess but
+	            we'll observe the real URL in the simulator and adjust). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.mclime.app.deeplink</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mclime</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.mclime.app.oauth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.mclime.app</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

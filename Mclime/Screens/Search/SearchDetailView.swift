@@ -14,7 +14,7 @@ struct SearchDetailView: View {
 
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         Text(document.name)
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(Color.mcTextPrimary)
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -32,22 +32,50 @@ struct SearchDetailView: View {
                 .padding(.horizontal, Spacing.lg)
                 .padding(.top, Spacing.lg)
 
-                // Content Preview
+                // Categories (if any)
+                if !document.categoryNames.isEmpty {
+                    VStack(alignment: .leading, spacing: Spacing.md) {
+                        Text("CATEGORIES")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.mcTextSecondary)
+                            .kerning(0.8)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: Spacing.sm) {
+                                ForEach(document.categoryNames, id: \.self) { name in
+                                    Text(name)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(Color.mcAccent)
+                                        .padding(.horizontal, Spacing.md)
+                                        .padding(.vertical, 6)
+                                        .background(Color.mcAccent.opacity(0.1))
+                                        .clipShape(Capsule())
+                                }
+                            }
+                        }
+                    }
+                    .padding(Spacing.lg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.mcSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
+                    .cardShadow()
+                    .padding(.horizontal, Spacing.lg)
+                }
+
+                // File Metadata
                 VStack(alignment: .leading, spacing: Spacing.md) {
-                    Text("CONTENT PREVIEW")
+                    Text("DETAILS")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.mcTextSecondary)
                         .kerning(0.8)
 
-                    if let preview = document.contentPreview {
-                        Text(preview)
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color.mcTextPrimary)
-                            .lineSpacing(4)
-                    } else {
-                        Text("No preview available for this file type.")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color.mcTextSecondary)
+                    DetailMetadataRow(label: "File name", value: document.originalFileName)
+                    DetailMetadataRow(label: "File type", value: document.fileExtension.uppercased())
+                    DetailMetadataRow(label: "Size", value: document.fileSize.formattedFileSize())
+                    DetailMetadataRow(label: "Uploaded", value: document.uploadedAt.formatted(date: .long, time: .omitted))
+                    DetailMetadataRow(label: "Status", value: document.status.accessibilityLabel)
+                    if document.isStarred {
+                        DetailMetadataRow(label: "Starred", value: "Yes")
                     }
                 }
                 .padding(Spacing.lg)
@@ -57,45 +85,7 @@ struct SearchDetailView: View {
                 .cardShadow()
                 .padding(.horizontal, Spacing.lg)
 
-                // File Metadata
-                VStack(alignment: .leading, spacing: Spacing.md) {
-                    Text("DETAILS")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.mcTextSecondary)
-                        .kerning(0.8)
-
-                    DetailMetadataRow(label: "File name", value: document.name)
-                    DetailMetadataRow(label: "File type", value: document.fileExtension.uppercased())
-                    DetailMetadataRow(label: "Size", value: document.sizeBytes.formattedFileSize())
-                    DetailMetadataRow(label: "Uploaded", value: document.uploadedAt.formatted(date: .long, time: .omitted))
-                    DetailMetadataRow(label: "Status", value: document.status.accessibilityLabel)
-                }
-                .padding(Spacing.lg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.mcSurface)
-                .clipShape(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
-                .cardShadow()
-                .padding(.horizontal, Spacing.lg)
-
-                // Phase 2 placeholder
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    Text("Q&A (PHASE 2)")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.mcTextSecondary)
-                        .kerning(0.8)
-
-                    Text("Ask questions about this document using natural language. This feature will be available after API integration.")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color.mcTextSecondary)
-                        .lineSpacing(3)
-                }
-                .padding(Spacing.lg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.mcSurface)
-                .clipShape(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
-                .cardShadow()
-                .padding(.horizontal, Spacing.lg)
-                .padding(.bottom, Spacing.xl)
+                Spacer(minLength: Spacing.xl)
             }
         }
         .background(Color.mcBackground.ignoresSafeArea())

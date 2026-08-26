@@ -75,6 +75,56 @@ extension EmptyStateView {
             subtitle: "Deleted documents will appear here. You can restore or permanently delete them."
         )
     }
+
+    /// Empty state for the inside of a folder. Mirrors the visual
+    /// weight of `noDriveFiles` so the user gets the same "you can
+    /// fix this with one tap" cue at any depth in the folder tree.
+    static func noFolderContents(
+        folderName: String,
+        onUpload: @escaping () -> Void
+    ) -> EmptyStateView {
+        EmptyStateView(
+            icon: "folder",
+            title: "\"\(folderName)\" is empty",
+            subtitle: "Upload a file or create a subfolder to start organizing this space.",
+            actionTitle: "Upload Document",
+            action: onUpload
+        )
+    }
+
+    /// Empty state for the search results screen when a query
+    /// returns no documents. Distinct from `noSearchResults(query:)`
+    /// (which is the "no semantic matches" state on the Search tab):
+    /// this one is for the Drive / folder search field that filters
+    /// the existing list.
+    ///
+    /// `onClearFilters` is optional so the same preset can be used
+    /// in surfaces where there's no single "clear filters" action
+    /// that makes sense (e.g. read-only screens). When provided,
+    /// the state ships with a primary "Clear Filters" CTA that
+    /// gives the user a direct out instead of forcing them to hunt
+    /// through the filter bar.
+    static func noFilterMatches(
+        onClearFilters: (() -> Void)? = nil
+    ) -> EmptyStateView {
+        EmptyStateView(
+            icon: "line.3.horizontal.decrease.circle",
+            title: "No matches",
+            subtitle: "Try a different search or clear your filters to see more documents.",
+            actionTitle: onClearFilters == nil ? nil : "Clear Filters",
+            action: onClearFilters
+        )
+    }
+
+    /// Notification center empty state. Same treatment as Drive /
+    /// Trash so the inbox doesn't feel like a different app surface.
+    static func noNotifications() -> EmptyStateView {
+        EmptyStateView(
+            icon: "bell.slash",
+            title: "You're all caught up",
+            subtitle: "We'll let you know when there are new updates about your documents."
+        )
+    }
 }
 
 #Preview {

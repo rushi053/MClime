@@ -24,28 +24,58 @@ struct SettingsView: View {
                         .padding(.bottom, Spacing.md)
 
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(
-                            label: "Email",
-                            value: appState.currentUser.email,
-                            icon: "envelope"
-                        ) {
-                            HapticManager.shared.light()
+                        NavigationLink(destination: EditProfileView()) {
+                            SettingsAccountHeaderRow(user: appState.currentUser)
                         }
+                        .navHaptic()
 
                         MCDivider().padding(.horizontal, Spacing.base)
 
-                        APIKeyRow(
-                            apiKey: appState.currentUser.apiKey,
-                            isVisible: viewModel.isAPIKeyVisible,
-                            maskedKey: viewModel.maskedAPIKey(appState.currentUser.apiKey)
-                        ) {
-                            HapticManager.shared.selection()
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                viewModel.isAPIKeyVisible.toggle()
-                            }
-                        } onCopy: {
-                            viewModel.copyAPIKey(appState.currentUser.apiKey)
+                        NavigationLink(destination: ChangePasswordView()) {
+                            SettingsSimpleRow(icon: "lock", title: "Change Password")
                         }
+                        .navHaptic()
+
+                        MCDivider().padding(.horizontal, Spacing.base)
+
+                        NavigationLink(destination: NotificationsView()) {
+                            SettingsNotificationsRow()
+                        }
+                        .navHaptic()
+
+                        MCDivider().padding(.horizontal, Spacing.base)
+
+                        SettingsValueRowStatic(
+                            icon: "envelope",
+                            title: "Email",
+                            value: appState.currentUser.email.isEmpty ? "—" : appState.currentUser.email
+                        )
+
+                        MCDivider().padding(.horizontal, Spacing.base)
+
+                        // Required by App Store Review Guideline 5.1.1(v):
+                        // an app that supports account creation must let
+                        // users initiate account deletion from within the
+                        // app.
+                        NavigationLink(destination: DeleteAccountView()) {
+                            HStack(spacing: Spacing.md) {
+                                Image(systemName: "person.crop.circle.badge.xmark")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundStyle(Color.mcDestructive)
+                                    .frame(width: 26)
+                                    .accessibilityHidden(true)
+                                Text("Delete Account")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(Color.mcDestructive)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(Color.mcTextSecondary)
+                            }
+                            .padding(.horizontal, Spacing.lg)
+                            .padding(.vertical, Spacing.base)
+                        }
+                        .navHaptic()
                     }
                     .background(Color.mcSurface)
                     .clipShape(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
@@ -58,15 +88,26 @@ struct SettingsView: View {
                         .padding(.horizontal, Spacing.lg)
                         .padding(.bottom, Spacing.md)
 
-                    HStack {
-                        SettingsRowLabel(icon: "moon.stars", title: "Dark Mode")
-                        Spacer()
-                        Toggle("", isOn: $appState.forceDarkMode)
-                            .labelsHidden()
-                            .tint(Color.mcAccent)
-                            .onChange(of: appState.forceDarkMode) {
-                                HapticManager.shared.selection()
+                    // Tri-state appearance picker — same model the iOS
+                    // Settings app uses for Display & Brightness. Stacked
+                    // vertically so the segmented control gets full row
+                    // width rather than competing with the leading label
+                    // for horizontal space.
+                    VStack(alignment: .leading, spacing: Spacing.md) {
+                        SettingsRowLabel(
+                            icon: "circle.lefthalf.filled",
+                            title: "Appearance"
+                        )
+
+                        Picker("Appearance", selection: $appState.appearanceMode) {
+                            ForEach(AppAppearance.allCases) { mode in
+                                Text(mode.label).tag(mode)
                             }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: appState.appearanceMode) {
+                            HapticManager.shared.selection()
+                        }
                     }
                     .padding(.horizontal, Spacing.lg)
                     .padding(.vertical, Spacing.base)
@@ -75,8 +116,9 @@ struct SettingsView: View {
                     .cardShadow()
                     .padding(.horizontal, Spacing.lg)
                     .padding(.bottom, Spacing.xxl)
-                    .accessibilityLabel("Dark mode toggle")
-                    .accessibilityHint("Currently \(appState.forceDarkMode ? "on" : "off")")
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Appearance, currently \(appState.appearanceMode.label)")
+                    .accessibilityHint("Choose System, Light, or Dark")
 
                     // MARK: Storage
                     SettingsSectionHeader("Storage")
@@ -84,36 +126,26 @@ struct SettingsView: View {
                         .padding(.bottom, Spacing.md)
 
                     VStack(spacing: 0) {
-                        Button {
-                            viewModel.showClearCacheConfirm = true
-                        } label: {
+                        NavigationLink(destination: StorageView()) {
                             HStack {
-                                SettingsRowLabel(
-                                    icon: viewModel.cacheCleared ? "checkmark.circle.fill" : "xmark.bin",
-                                    title: "Clear Cache",
-                                    iconColor: viewModel.cacheCleared ? Color.mcAccent : Color.mcTextSecondary
-                                )
+                                SettingsRowLabel(icon: "internaldrive", title: "Storage Plan")
                                 Spacer()
-                                if viewModel.cacheCleared {
-                                    Text("Cleared!")
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(Color.mcAccent)
-                                } else {
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(Color.mcTextSecondary)
-                                }
+                                Text(appState.storageUsage.isPlaceholder ? "—" : "\(Int(appState.storageUsage.percentUsed.rounded()))% used")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Color.mcTextSecondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(Color.mcTextSecondary)
                             }
                             .padding(.horizontal, Spacing.lg)
                             .padding(.vertical, Spacing.base)
                         }
-                        .foregroundStyle(Color.mcTextPrimary)
-                        .accessibilityLabel("Clear cache")
+                        .navHaptic()
 
                         MCDivider().padding(.horizontal, Spacing.base)
 
                         NavigationLink {
-                            TrashView(viewModel: DriveViewModel(appState: appState))
+                            TrashView(appState: appState)
                         } label: {
                             HStack {
                                 SettingsRowLabel(icon: "trash", title: "Trash")
@@ -128,6 +160,7 @@ struct SettingsView: View {
                             .padding(.horizontal, Spacing.lg)
                             .padding(.vertical, Spacing.base)
                         }
+                        .navHaptic()
                         .accessibilityLabel("Trash, \(appState.trashedDocuments.count) items")
                     }
                     .background(Color.mcSurface)
@@ -143,26 +176,38 @@ struct SettingsView: View {
 
                     VStack(spacing: 0) {
                         NavigationLink(destination: AppVersionView()) {
-                            SettingsValueRow(icon: "info.circle", title: "Version", value: "1.0.0")
+                            SettingsValueRow(
+                                icon: "info.circle",
+                                title: "Version",
+                                value: AppInfo.shortVersion
+                            )
                         }
-
-                        MCDivider().padding(.horizontal, Spacing.base)
-
-                        NavigationLink(destination: PrivacyPolicyView()) {
-                            SettingsSimpleRow(icon: "lock.shield", title: "Privacy Policy")
-                        }
+                        .navHaptic()
 
                         MCDivider().padding(.horizontal, Spacing.base)
 
                         NavigationLink(destination: TermsView()) {
                             SettingsSimpleRow(icon: "doc.text", title: "Terms of Service")
                         }
+                        .navHaptic()
+
+                        MCDivider().padding(.horizontal, Spacing.base)
+
+                        // Privacy Policy is required by the App Store
+                        // review guidelines and is the natural neighbor
+                        // to Terms. Renders the published policy text
+                        // fully in-app (see `LegalDocumentView`).
+                        NavigationLink(destination: PrivacyPolicyView()) {
+                            SettingsSimpleRow(icon: "hand.raised", title: "Privacy Policy")
+                        }
+                        .navHaptic()
 
                         MCDivider().padding(.horizontal, Spacing.base)
 
                         NavigationLink(destination: FeedbackView()) {
                             SettingsSimpleRow(icon: "bubble.left.and.bubble.right", title: "Feedback & Support")
                         }
+                        .navHaptic()
                     }
                     .background(Color.mcSurface)
                     .clipShape(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
@@ -172,6 +217,7 @@ struct SettingsView: View {
 
                     // MARK: Sign Out
                     Button {
+                        HapticManager.shared.light()
                         viewModel.showSignOutConfirm = true
                     } label: {
                         HStack {
@@ -189,24 +235,43 @@ struct SettingsView: View {
                     .padding(.horizontal, Spacing.lg)
                     .padding(.bottom, Spacing.xl)
                     .accessibilityLabel("Sign out")
-
-                    Spacer().frame(height: 100)
                 }
             }
             .background(Color.mcBackground.ignoresSafeArea())
         }
-        .alert("Clear Cache", isPresented: $viewModel.showClearCacheConfirm) {
-            Button("Clear", role: .destructive) { viewModel.clearCache() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This will remove all locally cached data. Your documents will remain on the server.")
-        }
         .alert("Sign Out?", isPresented: $viewModel.showSignOutConfirm) {
-            Button("Sign Out", role: .destructive) { viewModel.signOut() }
+            Button("Sign Out", role: .destructive) {
+                // Drop the user back to the auth flow. `appState.signOut()`
+                // also fires the haptic, so we don't double-call the VM.
+                appState.signOut()
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("You'll need to sign in again to access your documents.")
         }
+    }
+}
+
+// MARK: - AppInfo
+//
+// Wraps `Bundle.main.infoDictionary` reads so the Settings row and
+// the About detail screen render the actual shipped version rather
+// than a hardcoded string. Falls back to "—" if either key is
+// missing — that should only ever happen in unit-test bundles.
+
+enum AppInfo {
+    static var shortVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+    }
+
+    static var buildNumber: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
+    }
+
+    /// "1.2.3 (45)" — the canonical "humans recognize this" string
+    /// used in About screens and bug reports.
+    static var fullVersion: String {
+        "\(shortVersion) (\(buildNumber))"
     }
 }
 
@@ -303,89 +368,155 @@ private struct SettingsSimpleRow: View {
     }
 }
 
-private struct SettingsNavigationRow: View {
-    let label: String
-    let value: String
-    let icon: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: Spacing.md) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Color.mcTextSecondary)
-                    .frame(width: 26)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text(label)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color.mcTextSecondary)
-                    Text(value)
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color.mcTextPrimary)
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.mcTextSecondary)
-            }
-            .padding(.horizontal, Spacing.lg)
-            .padding(.vertical, Spacing.base)
-        }
-        .accessibilityLabel("\(label): \(value)")
-    }
-}
-
-private struct APIKeyRow: View {
-    let apiKey: String
-    let isVisible: Bool
-    let maskedKey: String
-    let onToggle: () -> Void
-    let onCopy: () -> Void
+/// Notifications row with an unread-count badge sourced from the
+/// global `NotificationCenterStore`. Tapping the row pushes
+/// `NotificationsView`.
+private struct SettingsNotificationsRow: View {
+    @ObservedObject private var store: NotificationCenterStore = .shared
 
     var body: some View {
         HStack(spacing: Spacing.md) {
-            Image(systemName: "key")
+            Image(systemName: "bell")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(Color.mcTextSecondary)
                 .frame(width: 26)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text("API Key")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color.mcTextSecondary)
-                Text(isVisible ? apiKey : maskedKey)
-                    .font(.system(size: 14, design: .monospaced))
+            Text("Notifications")
+                .font(.system(size: 16))
+                .foregroundStyle(Color.mcTextPrimary)
+
+            Spacer()
+
+            if store.unreadCount > 0 {
+                Text(store.unreadCount > 99 ? "99+" : String(store.unreadCount))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.mcDestructive))
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.mcTextSecondary)
+        }
+        .padding(.horizontal, Spacing.lg)
+        .padding(.vertical, Spacing.base)
+        .accessibilityLabel(
+            store.unreadCount == 0
+                ? "Notifications"
+                : "Notifications, \(store.unreadCount) unread"
+        )
+    }
+}
+
+/// Read-only value row (no chevron). Used for fields that aren't
+/// user-editable from this screen — e.g. the email address, which
+/// only the backend admin can change.
+private struct SettingsValueRowStatic: View {
+    let icon: String
+    let title: String
+    let value: String
+
+    var body: some View {
+        HStack(spacing: Spacing.md) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Color.mcTextSecondary)
+                .frame(width: 26)
+                .accessibilityHidden(true)
+
+            Text(title)
+                .font(.system(size: 16))
+                .foregroundStyle(Color.mcTextPrimary)
+
+            Spacer()
+
+            Text(value)
+                .font(.system(size: 14))
+                .foregroundStyle(Color.mcTextSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, Spacing.lg)
+        .padding(.vertical, Spacing.base)
+    }
+}
+
+/// Compact "current user" tile shown at the top of the Account
+/// section. Tapping it opens the Edit Profile screen.
+private struct SettingsAccountHeaderRow: View {
+    let user: User
+
+    /// Falls back to a neutral label while the profile is still
+    /// hydrating (placeholder user has empty name + email).
+    private var displayName: String {
+        if !user.fullName.isEmpty { return user.fullName }
+        if !user.email.isEmpty { return user.email }
+        return "Your account"
+    }
+
+    var body: some View {
+        HStack(spacing: Spacing.md) {
+            avatar
+                .frame(width: 44, height: 44)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(displayName)
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Color.mcTextPrimary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                Text("Edit profile")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.mcTextSecondary)
             }
 
             Spacer()
 
-            HStack(spacing: Spacing.md) {
-                Button(action: onToggle) {
-                    Image(systemName: isVisible ? "eye.slash" : "eye")
-                        .font(.system(size: 17))
-                        .foregroundStyle(Color.mcTextSecondary)
-                }
-                .accessibilityLabel(isVisible ? "Hide API key" : "Show API key")
-
-                Button(action: onCopy) {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 17))
-                        .foregroundStyle(Color.mcAccent)
-                }
-                .accessibilityLabel("Copy API key")
-            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.mcTextSecondary)
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.base)
+        .accessibilityLabel("Edit profile, currently \(displayName)")
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let urlString = user.profilePictureUrl, let url = URL(string: urlString) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFill()
+                default:
+                    initialsCircle
+                }
+            }
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Color.mcDivider, lineWidth: 0.5))
+        } else {
+            initialsCircle
+        }
+    }
+
+    private var initialsCircle: some View {
+        ZStack {
+            Circle().fill(Color.mcAccent.opacity(0.12))
+            Text(initials)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color.mcAccent)
+        }
+        .overlay(Circle().stroke(Color.mcDivider, lineWidth: 0.5))
+    }
+
+    private var initials: String {
+        let f = user.firstName.first.map(String.init) ?? ""
+        let l = user.lastName.first.map(String.init) ?? ""
+        let combined = (f + l).uppercased()
+        if !combined.isEmpty { return combined }
+        return user.email.first.map { String($0).uppercased() } ?? "?"
     }
 }
 
