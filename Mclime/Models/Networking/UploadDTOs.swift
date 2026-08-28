@@ -50,10 +50,6 @@ struct ConfirmedPart: Encodable, Sendable {
     let eTag: String
 }
 
-struct ConfirmPartsRequest: Encodable {
-    let parts: [ConfirmedPart]
-}
-
 // MARK: - Upload status
 
 struct MultipartStatusDto: Codable, Sendable {

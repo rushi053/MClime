@@ -61,6 +61,14 @@ final class UploadService {
     /// is ~1 hour) without making 1-part roundtrips on small batches.
     private static let presignBatchSize = 8
 
+    /// Idle-tolerant timeout for init / presign / confirm. The shared
+    /// API client uses 30s; that's too tight once a PDF is already on S3.
+    private static let orchestrationTimeout: TimeInterval = 120
+
+    /// `complete` waits for the server to stitch parts and create the
+    /// document. PDFs routinely exceed 30–60s of silence here.
+    private static let completeTimeout: TimeInterval = 180
+
     /// The S3 PUT path doesn't need the app's auth header — its auth
     /// is signed into the URL — so we use a clean session that
     /// doesn't carry the rest of our middleware. Used by the
@@ -74,7 +82,20 @@ final class UploadService {
     private let auth: AuthSession
 
     init() {
-        self.client = .shared
+        // Dedicated session for multipart init/confirm/complete.
+        // `URLSession.shared` idles out at 60s with no bytes — PDF
+        // `complete` often sits silent longer than that while the
+        // server stitches parts, which surfaced as "Request timed out"
+        // on our side even though the server was still working.
+        let apiConfig = URLSessionConfiguration.default
+        apiConfig.timeoutIntervalForRequest = 180
+        apiConfig.timeoutIntervalForResource = 600
+        apiConfig.waitsForConnectivity = true
+        self.client = APIClient(
+            session: URLSession(configuration: apiConfig),
+            baseURL: APIConfig.baseURL,
+            auth: .shared
+        )
         self.bgSession = .shared
         self.recordStore = .shared
         self.auth = .shared
@@ -123,56 +144,77 @@ final class UploadService {
         progress: @escaping @MainActor (Double) -> Void
     ) async throws {
         let size = try fileSize(at: fileURL)
+        if size <= 0 {
+            throw APIError.invalidRequest("That file is empty, so it can't be uploaded.")
+        }
+
+        let safeName = PickedFileFactory.sanitizeFileName(fileName)
+        let folderId = Self.sanitizedFolderId(parentFolderId)
+
+        let useChunked = Self.shouldUseChunkedUpload(
+            fileName: safeName,
+            mimeType: mimeType,
+            size: size
+        )
 
         #if DEBUG
-        let path: String = parentFolderId.map { " into folder \($0)" } ?? " to root"
-        print("[Upload] Starting '\(fileName)' (\(size) bytes, \(mimeType))\(path)")
-        print("[Upload] Strategy: \(size <= Self.singleShotMaxBytes ? "single-shot" : "multipart-S3")")
+        let path: String = folderId.map { " into folder \($0)" } ?? " to root"
+        print("[Upload] Starting '\(safeName)' (\(size) bytes, \(mimeType))\(path)")
+        print("[Upload] Strategy: \(useChunked ? "multipart-S3" : "single-shot")")
         #endif
 
-        if size <= Self.singleShotMaxBytes {
-            do {
-                try await singleShot(
-                    fileURL: fileURL,
-                    fileSize: size,
-                    fileName: fileName,
-                    mimeType: mimeType,
-                    parentFolderId: parentFolderId,
-                    progress: progress
-                )
-            } catch where Self.isPayloadTooLarge(error) {
-                // The API rejected the body as too large even though it's
-                // under our single-shot ceiling — the server's request
-                // body limit is lower than expected. Transparently retry
-                // on the chunked S3 path, which uploads parts directly to
-                // S3 and never routes a large body through the API. The
-                // user just sees one upload that succeeds.
-                #if DEBUG
-                print("[Upload] Single-shot got 413 for '\(fileName)'; retrying via multipart-S3.")
-                #endif
-                try Task.checkCancellation()
+        do {
+            if !useChunked {
+                do {
+                    try await singleShot(
+                        fileURL: fileURL,
+                        fileSize: size,
+                        fileName: safeName,
+                        mimeType: mimeType,
+                        parentFolderId: folderId,
+                        progress: progress
+                    )
+                } catch where Self.isPayloadTooLarge(error) {
+                    // The API rejected the body as too large even though it's
+                    // under our single-shot ceiling — the server's request
+                    // body limit is lower than expected. Transparently retry
+                    // on the chunked S3 path, which uploads parts directly to
+                    // S3 and never routes a large body through the API.
+                    // Do NOT reset progress to 0 — the bytes already went
+                    // out and a 100% → 0% jump looks like a stuck retry.
+                    #if DEBUG
+                    print("[Upload] Single-shot got payload-too-large for '\(safeName)'; continuing via multipart-S3.")
+                    #endif
+                    try Task.checkCancellation()
+                    try await multipartS3(
+                        fileURL: fileURL,
+                        fileSize: size,
+                        fileName: safeName,
+                        mimeType: mimeType,
+                        parentFolderId: folderId,
+                        progress: progress,
+                        resetProgress: false
+                    )
+                }
+            } else {
                 try await multipartS3(
                     fileURL: fileURL,
                     fileSize: size,
-                    fileName: fileName,
+                    fileName: safeName,
                     mimeType: mimeType,
-                    parentFolderId: parentFolderId,
+                    parentFolderId: folderId,
                     progress: progress
                 )
             }
-        } else {
-            try await multipartS3(
-                fileURL: fileURL,
-                fileSize: size,
-                fileName: fileName,
-                mimeType: mimeType,
-                parentFolderId: parentFolderId,
-                progress: progress
-            )
+        } catch {
+            #if DEBUG
+            print("[Upload] Failed '\(safeName)' (\(mimeType), \(size) bytes): \(error)")
+            #endif
+            throw Self.refineUploadError(error, fileName: safeName, mimeType: mimeType)
         }
 
         #if DEBUG
-        print("[Upload] Finished '\(fileName)'.")
+        print("[Upload] Finished '\(safeName)'.")
         #endif
     }
 
@@ -212,6 +254,8 @@ final class UploadService {
         try Task.checkCancellation()
 
         let form = MultipartFormBuilder()
+        // Omit `parentFolderId` entirely for root uploads — an empty
+        // string is a 400 on the backend (invalid GUID), not "no folder".
         let textFields: KeyValuePairs<String, String> = parentFolderId.map { id in
             ["parentFolderId": id]
         } ?? [:]
@@ -310,9 +354,15 @@ final class UploadService {
         fileName: String,
         mimeType: String,
         parentFolderId: String?,
-        progress: @escaping @MainActor (Double) -> Void
+        progress: @escaping @MainActor (Double) -> Void,
+        resetProgress: Bool = true
     ) async throws {
-        progress(0)
+        // Fresh starts begin at 0. A 413 fallback must keep the
+        // existing fraction — resetting to 0 after a completed
+        // single-shot send is what made PDFs look "stuck".
+        if resetProgress {
+            progress(0)
+        }
 
         // 1. Init the session — the server tells us chunk size + total parts.
         let initBody = MultipartInitRequest(
@@ -323,7 +373,12 @@ final class UploadService {
             parentFolderId: parentFolderId
         )
         let session: MultipartInitResponse = try await client.send(
-            Endpoint(.POST, "/api/documents/multipartuploads/init", body: initBody)
+            Endpoint(
+                .POST,
+                "/api/documents/multipartuploads/init",
+                body: initBody,
+                timeout: Self.orchestrationTimeout
+            )
         )
 
         try Task.checkCancellation()
@@ -354,24 +409,32 @@ final class UploadService {
                 progress: progress
             )
 
-            // 3. Confirm parts.
+            // 3. Confirm parts. Retry timeouts — the parts are already
+            // on S3, so we must not start over.
             try Task.checkCancellation()
-            try await confirmParts(
-                sessionId: session.uploadSessionId,
-                parts: confirmed
-            )
+            try await retryingTransient {
+                try await self.confirmParts(
+                    sessionId: session.uploadSessionId,
+                    parts: confirmed
+                )
+            }
             progress(0.95)
 
             // 4. Complete the upload — server stitches the parts on S3
-            // and creates the document record.
+            // and creates the document record. Same retry rule: a
+            // timeout here is usually us hanging up, not a lost file.
             try Task.checkCancellation()
-            try await completeMultipart(sessionId: session.uploadSessionId)
+            try await retryingTransient {
+                try await self.completeMultipart(sessionId: session.uploadSessionId)
+            }
             progress(1)
         } catch {
-            // Best-effort abort so the backend can release the S3
-            // multipart upload. Swallow the abort error — the user
-            // already saw the original failure.
-            await abortMultipart(sessionId: session.uploadSessionId)
+            // Only abort if nothing useful reached S3. Aborting after
+            // a confirm/complete timeout can delete a file the server
+            // already accepted.
+            if confirmed.isEmpty || !Self.isTransientUploadFailure(error) {
+                await abortMultipart(sessionId: session.uploadSessionId)
+            }
             throw error
         }
     }
@@ -398,7 +461,7 @@ final class UploadService {
         handle: FileHandle,
         confirmed: inout [ConfirmedPart],
         chunkBudget: Double,
-        progress: @MainActor (Double) -> Void
+        progress: @escaping @MainActor (Double) -> Void
     ) async throws {
         let total = session.totalParts
         var partNumber = 1
@@ -430,6 +493,8 @@ final class UploadService {
                     fileSize: fileSize
                 )
 
+                let partsDone = Double(confirmed.count)
+                let partSpan = chunkBudget / Double(max(total, 1))
                 let eTag = try await putPartToS3(
                     urlString: entry.url,
                     chunk: chunk,
@@ -444,12 +509,13 @@ final class UploadService {
                         originalFileURL: fileURL,
                         originalFileSize: fileSize,
                         mimeType: mimeType
-                    )
+                    ),
+                    progress: { partFraction in
+                        progress(partsDone * partSpan + partSpan * partFraction)
+                    }
                 )
                 confirmed.append(ConfirmedPart(partNumber: entry.partNumber, eTag: eTag))
-
-                let pct = Double(confirmed.count) / Double(total) * chunkBudget
-                progress(pct)
+                progress(Double(confirmed.count) / Double(max(total, 1)) * chunkBudget)
             }
 
             partNumber = batchEnd + 1
@@ -467,7 +533,8 @@ final class UploadService {
             Endpoint(
                 .POST,
                 "/api/documents/multipartuploads/\(sessionId)/parts/presigned",
-                body: body
+                body: body,
+                timeout: Self.orchestrationTimeout
             )
         )
     }
@@ -476,24 +543,39 @@ final class UploadService {
         sessionId: String,
         parts: [ConfirmedPart]
     ) async throws {
-        let body = ConfirmPartsRequest(parts: parts)
+        // The action is `[FromBody] ConfirmPartDto[]` — a raw JSON
+        // array — not `{ "parts": [...] }`. Sending the wrapper is
+        // what produced "The parts field is required" / "could not
+        // be converted to ConfirmPartDto[]" on PDF completes.
+        guard !parts.isEmpty else {
+            throw APIError.invalidRequest("Upload was missing S3 part confirmations.")
+        }
         try await client.sendIgnoringResponse(
             Endpoint(
                 .POST,
                 "/api/documents/multipartuploads/\(sessionId)/parts/confirm",
-                body: body
+                body: parts,
+                timeout: Self.orchestrationTimeout
             )
         )
     }
 
     private func completeMultipart(sessionId: String) async throws {
-        let _: MultipartCompleteResponse = try await client.send(
-            Endpoint(
-                .POST,
-                "/api/documents/multipartuploads/\(sessionId)/complete",
-                timeout: 300
+        do {
+            let _: MultipartCompleteResponse = try await client.send(
+                Endpoint(
+                    .POST,
+                    "/api/documents/multipartuploads/\(sessionId)/complete",
+                    timeout: Self.completeTimeout
+                )
             )
-        )
+        } catch {
+            // First attempt often times out on our side while the
+            // server still finishes. A retry then sees "already
+            // completed" — that's success, not a failed upload.
+            if Self.isAlreadyCompleted(error) { return }
+            throw error
+        }
     }
 
     private func abortMultipart(sessionId: String) async {
@@ -558,7 +640,124 @@ final class UploadService {
     /// whether it surfaced as a structured `.server` error or a bare
     /// `.unexpectedStatus`. Used to trigger the chunked-upload fallback.
     private static func isPayloadTooLarge(_ error: Error) -> Bool {
-        (error as? APIError)?.statusCode == 413
+        guard let api = error as? APIError else { return false }
+        if api.statusCode == 413 { return true }
+        if api.statusCode == 400, case .server(_, let message, _, _) = api {
+            let lower = message.lowercased()
+            return lower.contains("too large")
+                || lower.contains("payload")
+                || lower.contains("request body")
+        }
+        return false
+    }
+
+    /// PDFs go straight to the S3 path. The single-shot API request
+    /// waits for the server to ingest the file before it returns, so a
+    /// PDF that finished sending (100%) then sat on server-side
+    /// processing would time out or 413 and restart at 0%. Images stay
+    /// on single-shot — that path is working.
+    private static func shouldUseChunkedUpload(
+        fileName: String,
+        mimeType: String,
+        size: Int64
+    ) -> Bool {
+        if size > singleShotMaxBytes { return true }
+        let mime = mimeType.lowercased()
+        if mime == "application/pdf" || mime.contains("pdf") { return true }
+        if (fileName as NSString).pathExtension.lowercased() == "pdf" { return true }
+        return false
+    }
+
+    private static func sanitizedFolderId(_ id: String?) -> String? {
+        guard let id else { return nil }
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Timeouts and dropped connections on confirm/complete are usually
+    /// the client hanging up, not a lost file. Retry a couple of times
+    /// before surfacing an error.
+    private func retryingTransient(
+        attempts: Int = 3,
+        operation: () async throws -> Void
+    ) async throws {
+        var lastError: Error?
+        for attempt in 0..<attempts {
+            try Task.checkCancellation()
+            do {
+                try await operation()
+                return
+            } catch {
+                lastError = error
+                guard Self.isTransientUploadFailure(error), attempt < attempts - 1 else {
+                    throw error
+                }
+                #if DEBUG
+                print("[Upload] Transient failure (attempt \(attempt + 1)/\(attempts)) — \(error.localizedDescription)")
+                #endif
+                let delayNs = UInt64((attempt + 1) * 1_200_000_000)
+                try? await Task.sleep(nanoseconds: delayNs)
+            }
+        }
+        throw lastError ?? APIError.invalidRequest("Upload failed.")
+    }
+
+    private static func isTransientUploadFailure(_ error: Error) -> Bool {
+        if isCancellationError(error) { return false }
+        guard let api = error as? APIError else { return false }
+        if case .transport(let urlError) = api {
+            switch urlError.code {
+            case .timedOut, .networkConnectionLost, .cannotConnectToHost,
+                 .notConnectedToInternet, .dnsLookupFailed:
+                return true
+            default:
+                return false
+            }
+        }
+        if let status = api.statusCode, (500...599).contains(status) {
+            return true
+        }
+        return false
+    }
+
+    private static func isAlreadyCompleted(_ error: Error) -> Bool {
+        guard let api = error as? APIError, let status = api.statusCode else { return false }
+        let message = (api.errorDescription ?? "").lowercased()
+        guard status == 400 || status == 409 || status == 404 else { return false }
+        return message.contains("already")
+            || message.contains("complete")
+            || message.contains("finished")
+    }
+
+    /// If the server rejected the file with a 400 but didn't give us a
+    /// readable body, replace the generic "unexpected response" copy
+    /// with something the user can act on. Structured `.server`
+    /// messages (the common path after the ProblemDetails parser) pass
+    /// through unchanged.
+    private static func refineUploadError(
+        _ error: Error,
+        fileName: String,
+        mimeType: String
+    ) -> Error {
+        guard let api = error as? APIError else { return error }
+        if case .server = api { return api }
+        if case .transport(let urlError) = api, urlError.code == .timedOut {
+            return APIError.server(
+                status: 0,
+                message: "The upload timed out while finishing '\(fileName)'. Pull to refresh — it may already be in your library. If not, tap Retry.",
+                errorType: "upload_timeout",
+                traceId: nil
+            )
+        }
+        if api.statusCode == 400 {
+            return APIError.server(
+                status: 400,
+                message: "The server rejected '\(fileName)'. This file type (\(mimeType)) may not be supported — try PDF, Word, Excel, PNG, or JPEG.",
+                errorType: "upload_rejected",
+                traceId: nil
+            )
+        }
+        return api
     }
 
     private func fileSize(at url: URL) throws -> Int64 {
@@ -605,7 +804,8 @@ final class UploadService {
         urlString: String,
         chunk: Data,
         partNumber: Int,
-        multipartContext: UploadRecord.MultipartContext
+        multipartContext: UploadRecord.MultipartContext,
+        progress: @escaping @MainActor (Double) -> Void
     ) async throws -> String {
         guard let url = URL(string: urlString) else {
             throw APIError.invalidRequest("Server returned a malformed presigned URL.")
@@ -644,15 +844,10 @@ final class UploadService {
         )
         recordStore.add(record)
 
-        // 3. Submit. We don't surface per-chunk progress to the
-        // outer progress callback here — the outer loop already
-        // computes whole-file progress as `completed_chunks / total`,
-        // which is more meaningful than the per-chunk fraction.
+        // 3. Submit. Per-part byte progress is forwarded so a single
+        // large PDF part doesn't sit at 0% until the whole PUT ends.
         do {
-            let outcome = try await bgSession.submit(record: record) { _ in
-                // No-op per-chunk progress; outer loop advances at
-                // chunk completion granularity.
-            }
+            let outcome = try await bgSession.submit(record: record, progress: progress)
             recordStore.remove(id: record.id)
 
             guard let etag = etag(from: outcome.headers) else {

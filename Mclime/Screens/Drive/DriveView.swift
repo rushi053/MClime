@@ -1150,8 +1150,10 @@ private struct DriveChip: View {
             .background(
                 Capsule().fill(isSelected ? Color.mcAccent : Color.mcSurface)
             )
-            .clipShape(Capsule())
-            .cardShadowLight()
+            .overlay(
+                Capsule()
+                    .stroke(isSelected ? Color.clear : Color.primary.opacity(0.10), lineWidth: 0.6)
+            )
         }
         .pressAnimation()
         .accessibilityLabel(title)

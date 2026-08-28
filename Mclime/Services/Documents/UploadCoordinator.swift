@@ -218,8 +218,7 @@ final class UploadCoordinator: ObservableObject {
             } catch is CancellationError {
                 task.setStatus(.cancelled)
             } catch {
-                let message = (error as? APIError)?.errorDescription
-                    ?? error.localizedDescription
+                let message = Self.userFacingMessage(for: error)
                 task.setStatus(.failed(message: message))
             }
             await self.scheduleRemoval(of: task)
@@ -254,6 +253,16 @@ final class UploadCoordinator: ObservableObject {
                 self.cleanupTempFile(for: task)
             }
         }
+    }
+
+    /// Prefer the server's own message; only fall back to a generic
+    /// status string when we truly have nothing better.
+    private static func userFacingMessage(for error: Error) -> String {
+        if let api = error as? APIError, let description = api.errorDescription,
+           !description.isEmpty {
+            return description
+        }
+        return error.localizedDescription
     }
 
     /// Removes the picker-owned temp file backing a finished task.

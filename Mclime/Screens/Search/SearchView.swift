@@ -254,6 +254,7 @@ struct SearchView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.mcSurface)
         .clipShape(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
+        .cardHairline(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
         .cardShadow()
     }
 
@@ -334,6 +335,7 @@ struct SearchView: View {
                     .padding(.vertical, Spacing.base)
                     .background(Color.mcSurface)
                     .clipShape(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
+                    .cardHairline(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
                     .cardShadowLight()
                 }
                 .pressAnimation()
@@ -383,6 +385,7 @@ private struct RecentSearchRow: View {
             .padding(.vertical, Spacing.base)
             .background(Color.mcSurface)
             .clipShape(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
+            .cardHairline(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
             .cardShadowLight()
         }
         .pressAnimation()
@@ -511,6 +514,7 @@ private struct SearchInputBar: View {
         }
         .background(Color.mcSurface)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .cardHairline(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .cardShadow()
         .animation(.smooth(duration: 0.2), value: text.count)
     }
@@ -591,9 +595,8 @@ private struct SearchActionPill: View {
             )
             .overlay(
                 Capsule()
-                    .stroke(isSelected ? Color.clear : Color.mcDivider.opacity(0.6), lineWidth: 0.5)
+                    .stroke(isSelected ? Color.clear : Color.primary.opacity(0.10), lineWidth: 0.6)
             )
-            .cardShadowLight()
         }
         .pressAnimation()
         .accessibilityLabel(action.label)

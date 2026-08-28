@@ -59,7 +59,7 @@ struct ContentView: View {
 //
 // Adds a window-level `UITapGestureRecognizer` that dismisses the keyboard
 // on any tap anywhere in the app — without ever stealing touches from
-// other recognizers. Two flags make this work:
+// other recognizers. Three rules make this work:
 //
 //   • `cancelsTouchesInView = false` lets the original touch travel through
 //     to whatever view is underneath (button, TextField, scroll view, the
@@ -68,6 +68,10 @@ struct ContentView: View {
 //     this recognizer is happy to fire alongside any other recognizer,
 //     including the system's text-selection long-press, so neither one
 //     gets cancelled by the other.
+//   • `shouldReceive` returns `false` for hits inside a text field /
+//     text view. A simultaneous tap on those views used to resign first
+//     responder on the same touch iOS uses to present the Paste / Select
+//     edit menu, so the menu never stayed up.
 //
 // We tried the SwiftUI equivalent (`.simultaneousGesture(TapGesture())`)
 // at this same spot and it broke `Text.textSelection(.enabled)` — SwiftUI
@@ -92,11 +96,42 @@ private struct KeyboardDismissOnTap: UIViewRepresentable {
 
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
+            shouldReceive touch: UITouch
+        ) -> Bool {
+            // A window tap on a text input resigns first responder on the
+            // same touch iOS uses to show Paste / Select. That makes the
+            // system edit menu flash away or never appear — exactly the
+            // "can't paste in Ask a question" failure. Skip those hits;
+            // tap-to-dismiss still runs for everything else.
+            !Self.isInTextInputHierarchy(touch.view)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
             // Always allow other recognizers (long-press for text selection,
             // button taps, scroll drags, etc.) to fire alongside us.
             true
+        }
+
+        /// Walks from the hit view up to the window looking for a field
+        /// that owns the system edit menu (Paste, Select, Copy). SwiftUI
+        /// `TextField(axis: .vertical)` and selectable answer text are
+        /// both backed by `UITextView`; single-line fields use
+        /// `UITextField`. The hit view is often an inner canvas/label,
+        /// so we have to walk ancestors rather than type-check the leaf.
+        private static func isInTextInputHierarchy(_ view: UIView?) -> Bool {
+            var current = view
+            while let candidate = current {
+                if candidate is UITextField
+                    || candidate is UITextView
+                    || candidate is UISearchBar {
+                    return true
+                }
+                current = candidate.superview
+            }
+            return false
         }
     }
 

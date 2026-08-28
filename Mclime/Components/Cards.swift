@@ -480,16 +480,33 @@ struct StatusBadge: View {
     private var color: Color {
         switch status {
         case .ready: return Color.mcPrimary
-        case .processing: return Color.mcTextSecondary
+        case .processing: return Color.mcAccent
         case .failed: return Color.mcDestructive
         }
     }
 
     var body: some View {
-        Image(systemName: status.icon)
-            .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(color)
-            .accessibilityLabel(status.accessibilityLabel)
+        Group {
+            if status == .processing {
+                // Clock is the "file is on the server, AI is still
+                // working" signal. Pulse it so a newly uploaded PDF
+                // doesn't look frozen next to a static grey icon.
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    let pulse = 0.55 + 0.45 * abs(sin(t * 2.3))
+                    Image(systemName: status.icon)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(color)
+                        .opacity(pulse)
+                        .scaleEffect(0.92 + 0.08 * pulse)
+                }
+            } else {
+                Image(systemName: status.icon)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(color)
+            }
+        }
+        .accessibilityLabel(status.accessibilityLabel)
     }
 }
 

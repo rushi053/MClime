@@ -64,6 +64,37 @@ enum APIError: LocalizedError, Sendable {
         }
     }
 
+    /// Builds an `APIError` from a non-2xx HTTP response. Understands
+    /// our documented error DTO, ASP.NET `ProblemDetails` (`title` /
+    /// `detail` / `errors` as a dictionary), a bare JSON string, and
+    /// a short plain-text body. Used by both `APIClient` and the
+    /// background upload session so a 400 never collapses to the
+    /// generic "unexpected response" copy when the server said why.
+    static func fromHTTPFailure(status: Int, data: Data) -> APIError {
+        if let body = try? JSONDecoder().decode(ServerErrorBody.self, from: data),
+           let message = body.bestMessage {
+            return .server(
+                status: body.status ?? status,
+                message: message,
+                errorType: body.bestErrorType,
+                traceId: body.traceId
+            )
+        }
+        if let text = try? JSONDecoder().decode(String.self, from: data) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return .server(status: status, message: trimmed, errorType: nil, traceId: nil)
+            }
+        }
+        if let text = String(data: data, encoding: .utf8) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !trimmed.hasPrefix("<"), trimmed.count <= 300 {
+                return .server(status: status, message: trimmed, errorType: nil, traceId: nil)
+            }
+        }
+        return .unexpectedStatus(status)
+    }
+
     /// The HTTP status code, if the failure originated server-side.
     /// Useful when callers want to differentiate (e.g. 404 vs 403).
     var statusCode: Int? {
@@ -223,6 +254,7 @@ extension APIError {
 struct ServerErrorBody: Decodable {
     let status: Int?
     let message: String?
+    let title: String?
     let traceId: String?
     let errorType: String?
 
@@ -233,9 +265,70 @@ struct ServerErrorBody: Decodable {
     let errorCode: String?
     let errors: [String]?
 
+    enum CodingKeys: String, CodingKey {
+        case status, message, title, detail, traceId, errorType
+        case type, success, errorCode, errors, error
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = try c.decodeIfPresent(Int.self, forKey: .status)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        traceId = try c.decodeIfPresent(String.self, forKey: .traceId)
+        success = try c.decodeIfPresent(Bool.self, forKey: .success)
+        errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode)
+        errors = Self.decodeErrors(from: c)
+
+        // Decode each optional string first, then pick a message.
+        // Don't chain `try` through `??` — that operator is throwing
+        // when either side can throw, and Swift requires an outer `try`.
+        let decodedMessage = try c.decodeIfPresent(String.self, forKey: .message)
+        let decodedDetail = try c.decodeIfPresent(String.self, forKey: .detail)
+        let decodedError = try? c.decode(String.self, forKey: .error)
+        message = [decodedMessage, decodedDetail, decodedError]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+
+        let decodedErrorType = try c.decodeIfPresent(String.self, forKey: .errorType)
+        let decodedTypeURI = try c.decodeIfPresent(String.self, forKey: .type)
+        errorType = decodedErrorType ?? errorCode ?? decodedTypeURI
+    }
+
+    /// ASP.NET `ValidationProblemDetails.errors` is `[String: [String]]`.
+    /// Our own DTO uses `[String]`. Accept both (and `[String: String]`)
+    /// so a 400 never fails the whole decode and fall through to
+    /// `unexpectedStatus`.
+    private static func decodeErrors(from c: KeyedDecodingContainer<CodingKeys>) -> [String]? {
+        if let list = try? c.decode([String].self, forKey: .errors) {
+            return list
+        }
+        if let dict = try? c.decode([String: [String]].self, forKey: .errors) {
+            let flattened = dict.values.flatMap { $0 }.filter { !$0.isEmpty }
+            return flattened.isEmpty ? nil : flattened
+        }
+        if let dict = try? c.decode([String: String].self, forKey: .errors) {
+            let values = dict.values.filter { !$0.isEmpty }
+            return values.isEmpty ? nil : Array(values)
+        }
+        return nil
+    }
+
     var bestMessage: String? {
+        let generic: Set<String> = [
+            "one or more validation errors occurred.",
+            "bad request",
+            "an error occurred while processing your request."
+        ]
+        if let errors, let first = errors.first(where: { !$0.isEmpty }) {
+            return errors.count == 1 ? first : errors.joined(separator: " ")
+        }
+        if let message, !message.isEmpty, !generic.contains(message.lowercased()) {
+            return message
+        }
+        if let title, !title.isEmpty, !generic.contains(title.lowercased()) {
+            return title
+        }
         if let message, !message.isEmpty { return message }
-        if let errors, let first = errors.first { return first }
         return nil
     }
 

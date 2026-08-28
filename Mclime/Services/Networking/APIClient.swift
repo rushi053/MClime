@@ -157,35 +157,28 @@ final class APIClient {
             throw APIError.unauthorized
         }
 
-        // Non-2xx with a body. Try to parse as a structured server
-        // error and surface its message; fall back to a generic
-        // "unexpected status" if the body isn't recognizable.
-        if let body = try? decoder.decode(ServerErrorBody.self, from: data),
-           let message = body.bestMessage {
+        // Non-2xx. Prefer a structured / ProblemDetails body so the
+        // UI can show the server's reason instead of "unexpected
+        // response (code N)".
+        let apiError = APIError.fromHTTPFailure(status: http.statusCode, data: data)
+        if case .server(_, let message, let errorType, let traceId) = apiError {
             APILog.serverError(
                 method: method,
                 url: urlString,
                 status: http.statusCode,
                 message: message,
-                errorType: body.bestErrorType,
-                traceId: body.traceId
+                errorType: errorType,
+                traceId: traceId
             )
-            throw APIError.server(
-                status: body.status ?? http.statusCode,
-                message: message,
-                errorType: body.bestErrorType,
-                traceId: body.traceId
+        } else {
+            APILog.unstructuredError(
+                method: method,
+                url: urlString,
+                status: http.statusCode,
+                data: data
             )
         }
-        // No structured body — log whatever we got so the user can
-        // see WHY it was a 4xx/5xx, even if just an HTML page.
-        APILog.unstructuredError(
-            method: method,
-            url: urlString,
-            status: http.statusCode,
-            data: data
-        )
-        throw APIError.unexpectedStatus(http.statusCode)
+        throw apiError
     }
 
     // MARK: - Request builder

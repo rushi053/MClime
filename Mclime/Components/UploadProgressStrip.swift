@@ -149,14 +149,8 @@ struct UploadProgressStrip: View {
     private var summaryIcon: some View {
         let c = counts
         if c.uploading > 0 {
-            ZStack {
-                Circle()
-                    .fill(Color.mcAccent.opacity(0.15))
-                    .frame(width: 28, height: 28)
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Color.mcAccent)
-            }
+            UploadingGlyph(progress: 0.35, isActive: true)
+                .frame(width: 28, height: 28)
         } else if c.failed > 0 {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 20))
@@ -185,6 +179,22 @@ private struct UploadProgressRow: View {
     @ObservedObject var task: UploadTask
     let coordinator: UploadCoordinator
 
+    /// Visual progress. Tracks `task.progress` but eases toward it and
+    /// creeps forward during stalls (init, server processing) so the
+    /// bar and percent never freeze while work is still in flight.
+    @State private var displayedProgress: Double = 0
+
+    private var isActive: Bool {
+        switch task.status {
+        case .pending, .uploading: return true
+        default: return false
+        }
+    }
+
+    private var isFinishing: Bool {
+        isActive && task.progress >= 0.95
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: Spacing.md) {
@@ -208,9 +218,10 @@ private struct UploadProgressRow: View {
                 trailingControl
             }
 
-            ProgressView(value: task.progress)
+            ProgressView(value: showProgressBar ? displayedProgress : 0)
                 .progressViewStyle(.linear)
                 .tint(progressTint)
+                .animation(.easeOut(duration: 0.4), value: displayedProgress)
                 .opacity(showProgressBar ? 1 : 0)
                 .frame(height: showProgressBar ? nil : 0)
         }
@@ -219,6 +230,61 @@ private struct UploadProgressRow: View {
         .background(Color.mcSurface)
         .clipShape(RoundedRectangle(cornerRadius: CornerRadius.card, style: .continuous))
         .cardShadow()
+        .onAppear {
+            displayedProgress = task.progress
+        }
+        .onChange(of: task.progress) { _, newValue in
+            catchUp(to: newValue)
+        }
+        .onChange(of: task.status) { _, newStatus in
+            if case .completed = newStatus {
+                withAnimation(.easeOut(duration: 0.3)) {
+                    displayedProgress = 1
+                }
+            }
+        }
+        .onChange(of: task.attemptCount) { _, _ in
+            displayedProgress = 0
+        }
+        .task(id: "\(task.id.uuidString)-\(task.attemptCount)-\(isActive)") {
+            guard isActive else { return }
+            await runStallTicker()
+        }
+    }
+
+    /// Real updates always win, and displayed progress never retreats
+    /// unless the user retried (handled via `attemptCount`).
+    private func catchUp(to real: Double) {
+        let next = max(displayedProgress, min(1, real))
+        withAnimation(.easeOut(duration: 0.4)) {
+            displayedProgress = next
+        }
+    }
+
+    /// While the server is quiet (presign, ingest, AI handoff) the
+    /// real fraction sits still. Nudge the visible bar toward a cap
+    /// just above the last known value so it keeps ticking.
+    private func runStallTicker() async {
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(for: .milliseconds(380))
+            } catch {
+                return
+            }
+            guard isActive else { return }
+            let cap = stallCap(for: task.progress)
+            guard displayedProgress + 0.001 < cap else { continue }
+            let step = isFinishing ? 0.006 : 0.012
+            withAnimation(.linear(duration: 0.35)) {
+                displayedProgress = min(cap, displayedProgress + step)
+            }
+        }
+    }
+
+    private func stallCap(for real: Double) -> Double {
+        if real >= 0.95 { return 0.99 }
+        if real <= 0.02 { return 0.14 }
+        return min(0.93, real + 0.07)
     }
 
     // MARK: - State-driven bits
@@ -227,17 +293,10 @@ private struct UploadProgressRow: View {
     private var statusIcon: some View {
         switch task.status {
         case .pending, .uploading:
-            ZStack {
-                Circle()
-                    .strokeBorder(Color.mcAccent.opacity(0.2), lineWidth: 2)
-                Circle()
-                    .trim(from: 0, to: max(0.05, task.progress))
-                    .stroke(Color.mcAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.mcAccent)
-            }
+            UploadingGlyph(
+                progress: displayedProgress,
+                isActive: true
+            )
         case .completed:
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 22))
@@ -337,18 +396,61 @@ private struct UploadProgressRow: View {
     }
 
     private var detailLine: String {
+        let size = task.totalBytes.formattedFileSize()
         switch task.status {
         case .pending:
-            return "Preparing — \(task.totalBytes.formattedFileSize())"
+            return "Preparing — \(size)"
         case .uploading:
-            let pct = Int((task.progress * 100).rounded())
-            return "Uploading \(pct)% — \(task.totalBytes.formattedFileSize())"
+            if isFinishing {
+                return "Saving to your library…"
+            }
+            if displayedProgress < 0.08 {
+                return "Starting upload — \(size)"
+            }
+            let pct = Int((displayedProgress * 100).rounded())
+            return "Uploading \(pct)% — \(size)"
         case .completed:
-            return "Uploaded — \(task.totalBytes.formattedFileSize())"
+            return "Uploaded — \(size)"
         case .failed(let message):
             return message
         case .cancelled:
             return "Cancelled"
+        }
+    }
+}
+
+// MARK: - UploadingGlyph
+//
+// Live indicator for an in-flight upload. The filled arc tracks
+// displayed progress; a second sweep and a rotating arrow keep the
+// glyph moving when the server has the file and byte-level progress
+// has gone quiet.
+
+private struct UploadingGlyph: View {
+    let progress: Double
+    let isActive: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !isActive)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            let spin = isActive
+                ? (t.truncatingRemainder(dividingBy: 1.2) / 1.2) * 360
+                : 0
+
+            ZStack {
+                Circle()
+                    .strokeBorder(Color.mcAccent.opacity(0.18), lineWidth: 2)
+
+                Circle()
+                    .trim(from: 0, to: max(0.08, min(1, progress)))
+                    .stroke(Color.mcAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.mcAccent)
+                    .rotationEffect(.degrees(isActive ? spin : 0))
+            }
         }
     }
 }

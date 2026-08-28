@@ -12,11 +12,64 @@ extension View {
     }
 
     func cardShadow() -> some View {
-        self.shadow(color: .black.opacity(0.06), radius: 12, x: 0, y: 4)
+        modifier(ElevatedShadow(style: .regular))
     }
 
     func cardShadowLight() -> some View {
-        self.shadow(color: .black.opacity(0.04), radius: 8, x: 0, y: 2)
+        modifier(ElevatedShadow(style: .light))
+    }
+
+    /// Edge used to lift a white surface off a white canvas. `Color.primary`
+    /// tracks the scheme so the line stays a soft black in light mode and
+    /// a soft white in dark mode.
+    func cardHairline<S: Shape>(_ shape: S) -> some View {
+        modifier(CardHairline(shape: shape))
+    }
+}
+
+// MARK: - CardHairline
+
+private struct CardHairline<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.overlay(
+            shape.stroke(
+                Color.primary.opacity(colorScheme == .light ? 0.10 : 0.14),
+                lineWidth: 0.6
+            )
+        )
+    }
+}
+
+// MARK: - ElevatedShadow
+//
+// On a white canvas the previous 4–7% shadows washed out. Light mode now
+// uses a crisp contact edge plus a wider ambient so the card reads as
+// lifted. Dark mode already separates via fill color, so it keeps the
+// original single shadow.
+
+private struct ElevatedShadow: ViewModifier {
+    enum Style { case regular, light }
+    let style: Style
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        switch (colorScheme, style) {
+        case (.light, .regular):
+            content
+                .shadow(color: Color.black.opacity(0.06), radius: 2, x: 0, y: 1)
+                .shadow(color: Color.black.opacity(0.10), radius: 18, x: 0, y: 8)
+        case (.light, .light):
+            content
+                .shadow(color: Color.black.opacity(0.05), radius: 1.5, x: 0, y: 1)
+                .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
+        case (_, .regular):
+            content.shadow(color: .black.opacity(0.06), radius: 12, x: 0, y: 4)
+        case (_, .light):
+            content.shadow(color: .black.opacity(0.04), radius: 8, x: 0, y: 2)
+        }
     }
 }
 

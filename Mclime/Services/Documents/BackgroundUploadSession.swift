@@ -102,6 +102,11 @@ final class BackgroundUploadSession {
         config.allowsCellularAccess = true
         config.allowsExpensiveNetworkAccess = true
         config.allowsConstrainedNetworkAccess = true
+        // Default request timeout is 60s. A PDF can finish sending
+        // well before the API finishes ingesting it; 60s then looks
+        // like a successful 100% upload that dies at the end.
+        config.timeoutIntervalForRequest = 5 * 60
+        config.timeoutIntervalForResource = 60 * 60
         return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     }()
 
@@ -259,7 +264,10 @@ final class BackgroundUploadSession {
 
     fileprivate func didProgress(taskIdentifier: Int, fraction: Double) {
         guard let recordId = taskToRecord[taskIdentifier] else { return }
-        inFlight[recordId]?.progress(fraction)
+        // Bytes-sent == 1.0 only means the body left the device. Hold
+        // a little back so the UI doesn't read "100%" while we're
+        // still waiting for the server to accept the file.
+        inFlight[recordId]?.progress(min(fraction, 0.97))
     }
 
     fileprivate func didComplete(
@@ -331,7 +339,29 @@ final class BackgroundUploadSession {
         }
         let resolvedStatus = statusCode ?? -1
         guard (200..<300).contains(resolvedStatus) else {
-            entry.continuation.resume(throwing: APIError.unexpectedStatus(resolvedStatus))
+            let failed = store.record(id: recordId)
+            let apiError = APIError.fromHTTPFailure(
+                status: resolvedStatus,
+                data: entry.responseBuffer
+            )
+            if case .server(_, let message, let errorType, let traceId) = apiError {
+                APILog.serverError(
+                    method: failed?.httpMethod ?? "POST",
+                    url: failed?.endpointURL.absoluteString ?? "",
+                    status: resolvedStatus,
+                    message: message,
+                    errorType: errorType,
+                    traceId: traceId
+                )
+            } else {
+                APILog.unstructuredError(
+                    method: failed?.httpMethod ?? "POST",
+                    url: failed?.endpointURL.absoluteString ?? "",
+                    status: resolvedStatus,
+                    data: entry.responseBuffer
+                )
+            }
+            entry.continuation.resume(throwing: apiError)
             return
         }
 
